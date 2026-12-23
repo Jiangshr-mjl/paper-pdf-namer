@@ -15,10 +15,25 @@ export function journalInitials(full: string): string {
   const words = full.normalize('NFC').match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) || [];
   return words.map(word => Array.from(word)[0]).join('').toUpperCase();
 }
-export function abbreviation(full: string, issn: string[] = [], custom: Record<string, string> = {}, supplied = ''): string {
+export function journalOverride(full: string, issn: string[], custom: Record<string, string>): string {
   const keys = [full, ...issn].map(journalKey);
   const override = Object.entries(custom).find(([key]) => keys.includes(journalKey(key)));
-  if (override) return override[1].replace(/\./g, '').trim();
+  return override ? override[1].replace(/\./g, '').trim() : '';
+}
+export function abbreviation(full: string, issn: string[] = [], custom: Record<string, string> = {}, supplied = ''): string {
+  const override = journalOverride(full, issn, custom);
+  if (override) return override;
+  const keys = [full, ...issn].map(journalKey);
   const found = entries.find(([short, names, ids]) => [short, ...names, ...ids].some(n => keys.includes(journalKey(n))));
   return (found?.[0] || supplied).replace(/\./g, '').replace(/\s+/g, ' ').trim();
+}
+
+// Only publication names, shared ISSNs and verified aliases establish journal identity.
+export function journalsConflict(a: string, aIds: string[], b: string, bIds: string[]): boolean {
+  if (!a || !b || journalKey(a) === journalKey(b)) return false;
+  const nameA = abbreviation(a), nameB = abbreviation(b);
+  if (nameA && nameB) return nameA !== nameB;
+  if (aIds.some(id => bIds.includes(id))) return false;
+  const known = abbreviation(a, aIds);
+  return !known || known !== abbreviation(b, bIds);
 }

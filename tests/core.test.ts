@@ -19,6 +19,80 @@ function item(snapshot: Snapshot, index = 0): DownloadLike {
   return { id: 42, url: snapshot.links[index].url, finalUrl: snapshot.links[index].url, referrer: snapshot.pageUrl, filename: 'C:\\Downloads\\paper.pdf', mime: 'application/pdf' };
 }
 afterEach(() => vi.useRealTimers());
+describe('article identity across pages and redirects', () => {
+  it.each(['url', 'finalUrl'] as const)('rejects a different DOI in %s even when only one article is cached', async field => {
+    const s = fixture('pnas');
+    const d = { ...item(s), [field]: 'https://publisher.example/doi/pdf/10.1073/another' };
+    const r = await decide(d, DEFAULT_SETTINGS, [s]);
+    expect(r?.proposed).toBeUndefined();
+    expect(r?.reason).toContain('DOI 冲突');
+  });
+  it('checks a single download DOI against a different citation DOI even for an exact PDF link', async () => {
+    const s = fixture('pnas');
+    s.metadata.doi = '10.1073/another';
+    expect((await decide(item(s), DEFAULT_SETTINGS, [s]))?.reason).toContain('DOI 冲突');
+  });
+  it('accepts equivalent DOI resolver and publisher links', async () => {
+    const s = fixture('pnas');
+    const r = await decide({ ...item(s), url: 'https://doi.org/10.1073/TEST.PNAS' }, DEFAULT_SETTINGS, [s]);
+    expect(r?.proposed).toContain('Schiro');
+  });
+  it.each(['Unknown', 'SI', 'PeerReview'] as const)('respects explicit %s over DOI inference in either order', async kind => {
+    const s = fixture('pnas'), other = fixture('pnas');
+    other.pageUrl += '?view=full'; other.links = [];
+    s.links[0].kind = kind; s.links[0].label = 'file1';
+    for (const pair of [[s, other], [other, s]]) {
+      const r = await decide(item(s), DEFAULT_SETTINGS, pair);
+      expect(r?.kind).toBe(kind);
+      if (kind === 'Unknown') expect(r?.reason).toContain('未确认正文');
+      else expect(r?.proposed).toContain(' - ' + kind + ' - file1.pdf');
+    }
+  });
+  it('does not allow a second explicit body link to override a conflicting classification', async () => {
+    const s = fixture('pnas'), other = fixture('pnas');
+    other.links[0].kind = 'Unknown';
+    expect((await decide(item(s), DEFAULT_SETTINGS, [s, other]))?.reason).toContain('冲突');
+  });
+  it('compares journal identity before applying user mappings or initials', async () => {
+    const s = fixture('pnas'), other = fixture('pnas');
+    other.pageUrl += '?view=full';
+    Object.assign(other.metadata, { journal: 'Nature', journalFull: 'Nature', issn: [] });
+    expect((await decide(item(s), DEFAULT_SETTINGS, [s, other]))?.reason).toContain('期刊信息冲突');
+    other.metadata.issn = s.metadata.issn;
+    expect((await decide(item(s), DEFAULT_SETTINGS, [s, other]))?.reason).toContain('期刊信息冲突');
+    Object.assign(s.metadata, { journal: '', journalFull: 'Example Journal', issn: [] });
+    Object.assign(other.metadata, { journal: '', journalFull: 'Earth Journal' });
+    expect((await decide(item(s), DEFAULT_SETTINGS, [s, other]))?.reason).toContain('期刊信息冲突');
+  });
+  it('keeps verified aliases and shared-ISSN variants compatible', async () => {
+    const s = fixture('pnas'), other = fixture('pnas');
+    other.metadata.journalFull = 'PNAS'; other.metadata.issn = [];
+    expect((await decide(item(s), DEFAULT_SETTINGS, [s, other]))?.proposed).toContain('Schiro');
+    other.metadata.journalFull = 'Variant title'; other.metadata.issn = s.metadata.issn;
+    expect((await decide(item(s), DEFAULT_SETTINGS, [s, other]))?.proposed).toContain('Schiro');
+  });
+  it.each([
+    { identifier: '10.1038/different' },
+    { identifier: [{ value: 123 }, { value: 'doi:10.1038/different' }] },
+    { sameAs: ['https://doi.org/10.1038/different'] },
+    { '@id': 'https://doi.org/10.1038/different' }
+  ])('does not import authors from a conflicting JSON-LD article %j', async ids => {
+    const html = readFileSync(resolve('tests/fixtures/nature.html'), 'utf8');
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const script = doc.querySelector('script')!;
+    script.textContent = JSON.stringify({ ...JSON.parse(script.textContent!), ...ids });
+    const s = extract(doc, 'https://www.nature.com/articles/test-nature')!;
+    expect(s.metadata.author).toBe('');
+    expect(s.metadata.doi).toBe('');
+    expect((await decide(item(s), DEFAULT_SETTINGS, [s]))?.reason).toContain('多个不同的文献 DOI');
+  });
+  it('uses JSON-LD with the same normalized DOI and ignores unrelated identifiers', () => {
+    const html = readFileSync(resolve('tests/fixtures/nature.html'), 'utf8')
+      .replace('"ScholarlyArticle"', '"ScholarlyArticle","identifier":[{"value":123},"https://doi.org/10.1038/TEST-NATURE"]');
+    const s = extract(new DOMParser().parseFromString(html, 'text/html'), 'https://www.nature.com/articles/test-nature')!;
+    expect(s.metadata.author).toBe('Zhu'); expect(s.metadata.issues).toEqual([]);
+  });
+});
 describe('skill-compatible naming', () => {
   it('supports reordered and omitted fields, literal text and safe separators', async () => {
     const m = { journal: 'Nature', year: '2026', author: 'de Roode', title: 'A long-term study' };
@@ -116,26 +190,26 @@ describe('Crossref DOI-only reconciliation', () => {
   const response = () => ({ DOI: '10.1038/test-nature', type: 'journal-article', title: ['Atmospheric CH<sub>4</sub> plateau sustained by NO<sub>x</sub> emission rise'], author: [{ family: 'Zhu' }], 'container-title': ['Nature'], volume: '650', 'published-print': { 'date-parts': [[2026, 1]] } });
   it('fills a missing family name from structured author data', () => {
     const m = fixture('nature').metadata; m.author = '';
-    expect(mergeCrossref(m, response(), {}).author).toBe('Zhu');
+    expect(mergeCrossref(m, response()).author).toBe('Zhu');
   });
   it('flags DOI, title, journal and family name conflicts', () => {
     const m = fixture('nature').metadata;
-    expect(mergeCrossref(m, { ...response(), DOI: '10.1000/wrong' }, {}).issues).toContain('Crossref DOI 与文章不一致');
-    expect(mergeCrossref(m, { ...response(), title: ['Other paper'] }, {}).issues).toContain('出版方与 Crossref 标题冲突');
-    expect(mergeCrossref(m, { ...response(), 'container-title': ['Other Journal'] }, {}).issues).toContain('出版方与 Crossref 期刊冲突');
-    expect(mergeCrossref(m, { ...response(), author: [{ family: 'Wrong' }] }, {}).issues).toContain('出版方与 Crossref 第一作者姓氏冲突');
+    expect(mergeCrossref(m, { ...response(), DOI: '10.1000/wrong' }).issues).toContain('Crossref DOI 与文章不一致');
+    expect(mergeCrossref(m, { ...response(), title: ['Other paper'] }).issues).toContain('出版方与 Crossref 标题冲突');
+    expect(mergeCrossref(m, { ...response(), 'container-title': ['Other Journal'] }).issues).toContain('出版方与 Crossref 期刊冲突');
+    expect(mergeCrossref(m, { ...response(), author: [{ family: 'Wrong' }] }).issues).toContain('出版方与 Crossref 第一作者姓氏冲突');
   });
   it('prefers formal volume year over previous online publication', () => {
     const m = fixture('nature').metadata; m.year = '2025'; m.volume = ''; m.sources.year = '出版方在线发表日期';
-    expect(mergeCrossref(m, response(), {}).year).toBe('2026');
+    expect(mergeCrossref(m, response()).year).toBe('2026');
   });
   it('does not use issued or download year when the formal year is unknown', () => {
     const m = fixture('nature').metadata; m.year = ''; const r: any = response(); delete r['published-print']; r.issued = { 'date-parts': [[2025]] };
-    expect(mergeCrossref(m, r, {}).year).toBe('');
+    expect(mergeCrossref(m, r).year).toBe('');
   });
   it('flags conflicting formal years rather than silently replacing', () => {
     const m = fixture('nature').metadata; m.year = '2025';
-    expect(mergeCrossref(m, response(), {}).issues).toContain('出版方与 Crossref 卷期年份冲突');
+    expect(mergeCrossref(m, response()).issues).toContain('出版方与 Crossref 卷期年份冲突');
   });
 });
 describe('download identity and fail-open decisions', () => {
@@ -165,7 +239,7 @@ describe('download identity and fail-open decisions', () => {
     expect(readyMetadata(m, { 'Example Journal': 'Ex J' }).metadata.journal).toBe('Ex J');
     m.journal = 'Ex Journal'; expect(readyMetadata(m, {}).metadata.journal).toBe('Ex Journal');
     m.journal = '';
-    expect(mergeCrossref(m, { DOI: m.doi, 'container-title': ['Earth Journal'] }, {}).issues).toContain('出版方与 Crossref 期刊冲突');
+    expect(mergeCrossref(m, { DOI: m.doi, 'container-title': ['Earth Journal'] }).issues).toContain('出版方与 Crossref 期刊冲突');
   });
   it('still requires a journal name, surname and conflict-free metadata', async () => {
     const s = fixture('nature'); Object.assign(s.metadata, { journal: '', journalFull: '', issn: [] });

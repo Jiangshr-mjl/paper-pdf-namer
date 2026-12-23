@@ -2,7 +2,7 @@
 
 本文适用于整个仓库，供后续开发者与编码代理了解产品约定、开发历程和排障方法。更新功能时同步维护本文中受影响的内容；不要把历史测试结果当成当前版本的验证结果。
 
-记录基线：2026-10-23，本地版本 0.1.9，公开发行版 0.1.9。实际版本以 `package.json`、`package-lock.json` 和 `public/manifest.json` 为准，测试范围以 `TESTING.md` 为准。下文按版本保留排障过程，历史未完成事项以最新版本的复验结果为准。
+2026-12-23 更新。当前版本为 1.0.0，通过 GitHub Releases 分发，上一公开版本为 0.1.9。实际版本以 `package.json`、`package-lock.json` 和 `public/manifest.json` 为准，测试范围以 `TESTING.md` 为准。下文按版本保留排障过程，历史未完成事项以最新版本的复验结果为准。
 
 ## 1. 产品定位与已确认约定
 
@@ -13,7 +13,7 @@
 - 补充材料追加 ` - SI - 原附件标识.pdf`，审稿文件追加 ` - PeerReview - 原附件标识.pdf`，必须明确关联母文章。
 - 信息不足、来源冲突或类型未知时保留原名，在弹窗解释原因。非 PDF 不改名。重名使用浏览器 `uniquify`，不覆盖。
 - 不实现下载后的本地改名、历史文件夹扫描、内容去重或 PDF 内容验证；不生成 metadata JSON、备份或改名清单。人工补全后只能预览、复制名称，不自动重下或删除原文件。
-- 当前通过 GitHub ZIP、开发者模式加载，尚未发布扩展商店。若要免开发者模式，应走 Edge Add-ons 等正式分发渠道；不要承诺旁加载 CRX 可以绕过浏览器限制。
+- GitHub 发行版提供 `paper-pdf-namer-<版本>.zip`，通过开发者模式加载解压后的文件夹。更新时覆盖原安装目录，在扩展管理页重新加载并刷新论文页。1.0 暂不上架 Chrome 网上应用店或 Microsoft Edge 加载项商店。生成商店包不代表已提交审核。
 
 ## 2. 不应在普通维护中破坏的行为
 
@@ -51,8 +51,9 @@
 | `src/core/naming.ts` | 文本清理、模板验证、文件名及长度预算 |
 | `src/core/journals.ts`、`src/core/crossref.ts` | 已核实缩写、用户映射、精确 DOI 元数据合并 |
 | `src/core/publisher.ts` | ACP 标准正文及补充材料 URL 对应公开文章页的补查 |
-| `src/popup.ts`、`src/options.ts`、`src/ui.ts`、`src/theme.css` | 中文界面、编辑、设置和共享样式 |
-| `public/manifest.json`、`public/icons/` | 扩展声明、图标源文件及尺寸资源 |
+| `src/popup.ts`、`src/editor.ts`、`src/options.ts`、`src/ui.ts`、`src/theme.css` | 中文界面、编辑、设置和共享样式 |
+| `src/core/evidence.ts`、`src/core/record-status.ts` | 独立于命名决策的提醒线索、状态及角标判定 |
+| `public/manifest.json`、`public/_locales/zh_CN/`、`public/icons/`、`public/clouds.svg` | 扩展声明、商店语言、透明图标及云层版画 |
 | `tests/`、`tests/fixtures/` | 单元测试、合成平台页面、必要的真实元数据片段 |
 | `scripts/` | 构建、打包、图标生成和浏览器验证 |
 | `README.md`、`TESTING.md`、`docs/DEVELOPMENT.md` | 用户指南、实际验证记录、技术背景 |
@@ -155,6 +156,23 @@
 
 出版方 HTML 直接请求返回 403；官方搜索结果和 Crossref 可访问。浏览器测试使用真实域名下拦截返回的合成 HTML/PDF，验证签名参数链接实际落盘，并不代表已下载真实全文。首次模拟 302 的浏览器拦截未产生下载事件，故签名参数变化/重定向身份用单元测试覆盖，浏览器验证签名链接直接落盘与已有本地重定向场景，不能声称已完成出版方签名重定向实网验证。2026-10-23 用户反馈“已重新加载 0.1.9 并授权，Annual Reviews 这篇论文现在能正常重命名了。”据此确认所报告论文的真实下载命名问题已闭环。证据为用户实测反馈，未另行检查本地文件、PDF 内容或所有下载入口，也不表示出版方签名重定向已由代理独立实网验证。v0.1.9 随后发布到 GitHub，源码和 ZIP 安装包同步更新。
 
+### v0.1.10：下载身份、缓存和权限回归修复（本地）
+
+2026-12-14 复检发现 9 个边界问题。Chrome 和 Edge 通过本地模拟 PNAS 路径复现了跨 DOI 重定向误用原论文题名。修复后即使只缓存一篇，也要先核对原始 URL、最终 URL 与候选 DOI。网页引用信息和 JSON-LD 的 DOI 不同则不导入另一篇的字段。多份快照还要核对期刊身份，明确 Unknown、SI 和审稿分类不能被另一份快照的正文推断覆盖。仅在存在同一 DOI 的文章信息时，忽略 Annual Reviews 严格匹配的纯定位快照。
+
+接收页面消息时即记录 generation，入队写入和补查前重新核对。清除或撤权时隔离新旧请求，下载创建和命名事件均排除其他扩展、隐身和非 PDF。页面快照与 Crossref 原始书目分开保存，命名时对副本补全后应用当前用户映射。读取 0.1.9 快照时移除明确来自 Crossref 的旧合并字段，保留历史及草稿。Crossref 缓存从成功查询时起计算 7 天，读取不续期。
+
+浏览器新增直接 PDF 后访问带参数文章页、跨 DOI 跳转、JSON-LD 冲突的落盘检查。直接 PDF 和原缺姓氏样例都有相同的缺失提示，编辑器断言增加 DOI 定位。验证范围见 TESTING.md。仅更新本地，未发布 GitHub。
+
+### v1.0.0 · 云上期刊与 GitHub 发行版
+
+- 先复测原工作区，保留既有 0.1.10 修复。关闭期间打开的授权页面原本会把未获后台接收的快照也当作已采集。现在以后台确认去重，重新开启会再注入并复用观察器，暂停和撤权通知现有脚本停止。清空时重置确认标记，不主动重建缓存。
+- 网站由用户勾选。仅 ACP 权限不能显示为整个 Copernicus 授权。Crossref 需单独授权和开启，可在打开文章时提前核验 DOI。明确区分开关和权限，拒绝、撤销和存储失败后更新显示。查询不带凭据或来源地址，不转发解析器查询参数，只留命名所需的第一作者姓氏。
+- 弹窗按题名展示，详情区分建议和实际保存名，按需创建编辑器。待核对只包含有论文线索且未解决的记录及名称差异。普通 PDF、下载中、取消和中断不计数。旧版已核实草稿按已复制处理。先写剪贴板，再按 ID 与创建时间保存核对结果。写入失败可重试，禁止恢复已清空的记录。
+- 实测发现工具栏弹窗可能从 100px 宽的临时视口开始布局。原生 action 须保留 400px 固有宽度，独立页面的响应式截图不能代替原生弹窗检查。自定义模板审稿测试曾用两个不同 DOI 指向同一 URL，正确触发了冲突。已拆分为唯一审稿链接的成功样本和共用 SI 的保留原名样本。
+- 2026-12-23，176 项单测通过。隔离 Chrome、Edge 各通过 33 项下载检查、11 组界面与权限检查。自动化未点击系统级授权确认、原生另存为或 PDF 查看器内置按钮。本轮未重复下载真实全文。完整证据见 `TESTING.md`。隐私政策单文件提交为 `40ee17cd96a928ce55bbe43617370221fbfbde1c`，匿名访问已返回 200。
+- GitHub 的 `v1.0.0` 标签包含 0.1.10 本地修复和 1.0.0 升级。发布附件使用带完整说明、隐私政策和截图的 `release/paper-pdf-namer-1.0.0.zip`。打包时核对 README 的安装包链接与标签，发布后比对公开下载的 SHA-256。
+
 ## 5. 后续排障流程
 
 1. 先确认扩展版本、已加载目录、网站授权、自动命名开关及是否刷新文章页；直接 PDF、文章下载按钮、查看器下载是不同入口。
@@ -175,9 +193,9 @@ npm run build
 npm run package
 ```
 
-`build` 包含类型检查；`package` 会再次构建，通常直接运行 test 与 package 即可，避免无意义重复。`scripts/build.mjs` 先构建界面/后台，再以 IIFE 单独构建内容脚本；第二次构建不得清空第一次产物。发行包包含 README、TESTING 和 docs，文档图片链接必须在 ZIP 内可用。不要把 node_modules 打包进去。
+`build` 包含类型检查；`package` 会再次构建，通常直接运行 test 与 package 即可，避免无意义重复。`scripts/build.mjs` 先构建界面/后台，再以 IIFE 单独构建内容脚本；第二次构建不得清空第一次产物。本地安装包包含 README、TESTING、PRIVACY 和 docs，文档图片链接必须在 ZIP 内可用。商店包放在 `store-release/<版本>/`，只含运行文件及第三方许可。打包后自动解压校验两份 ZIP。不要把 node_modules 打包进去。
 
-浏览器集成入口为 `npm run test:browser`，可通过 `PAPER_TEST_EXECUTABLE` 指定 Chrome/Edge 可执行文件；实际参数以脚本为准。`scripts/real-paper-test.mjs` 用于 ACP 实网验证，`scripts/build-icons.mjs` 用隔离的无头浏览器生成图标。
+正式清单首装与界面检查使用 `npm run test:ui`，下载集成入口为 `npm run test:browser`，可通过 `PAPER_TEST_EXECUTABLE` 指定 Chrome/Edge 可执行文件；实际参数以脚本为准。`scripts/real-paper-test.mjs` 用于 ACP 实网验证，`scripts/build-icons.mjs` 用隔离的无头浏览器生成图标。
 
 测试注意事项：
 
@@ -190,14 +208,14 @@ npm run package
 - 原生另存为、PDF 查看器内置按钮、原生授权对话框及全部出版方实网下载尚未完整自动化，单独记录人工验证结果。
 - 修改核心行为运行相应单元测试及受影响的浏览器检查；文档修改无需重跑下载。界面/图标修改应检查实际尺寸截图；不要无故重复下载真实全文。
 
-截至基线版本，最新证据：单元测试 108 项；Edge 与 Chrome 0.1.9 各 24 项，分别位于 `test-results/browser-1792737329578/results.json`、`test-results/browser-1792737329597/results.json`（包含未知期刊首字母与 Annual Reviews 合成签名链接实际落盘检查）。这些目录被忽略，其他检出不一定存在，应重新生成证据。
+0.1.10 本地回归通过 133 项单元测试，Edge 和 Chrome 各 27 项浏览器检查。结果分别位于 `test-results/v0.1.10-unit.json`、`test-results/browser-1797222496470/results.json`、`test-results/browser-1797222493463/results.json`。原复检 9 项补测单独重跑通过，和正式用例存在重叠。测试结果目录被忽略，其他检出应重新生成证据。
 
 ## 7. 本地更新、发布与文档维护
 
-本工作区用户当前加载的是 `D:\MyPrograms\LiteratureDownloader\release`，不是 `dist`。构建后在本机更新已安装目录：
+本工作区当前加载仓库根目录下的 `release` 文件夹。构建后在仓库根目录执行以下命令，更新已安装副本。
 
 ```powershell
-Copy-Item -Path 'dist\*' -Destination 'D:\MyPrograms\LiteratureDownloader\release' -Recurse -Force
+Copy-Item -Path 'dist\*' -Destination '.\release' -Recurse -Force
 ```
 
 该路径是当前安装约定，其他机器先确认实际目录。复制文件不等于浏览器已重新加载；提示用户在 `edge://extensions` 重新加载扩展，并刷新已打开文章页。不要移除再安装或更改用户个人存储。若未来改变构建产物结构，检查陈旧文件，但不要盲目递归删除安装目录。
@@ -212,6 +230,6 @@ Copy-Item -Path 'dist\*' -Destination 'D:\MyPrograms\LiteratureDownloader\releas
 
 仓库早期使用本地忽略的 `.publish-tools/` 一次性脚本调用 GitHub API；它不是可移植发布工具，不能假定每个检出都有，也不能未经检查复用其中的硬编码版本。凭据只能通过安全凭据机制在内存中使用，禁止输出、写入源码或日志。
 
-保持 `.gitignore` 对 `dist/`、`release/`、`node_modules/`、`test-results/`、`downloads/`、浏览器配置、`.publish-tools/`、`.env*` 等的排除。可以提交必要的脱敏元数据、截图和生成图标；不要提交论文全文、登录状态、个人浏览记录、令牌或个人浏览器配置。
+保持 `.gitignore` 对 `dist/`、`release/`、`store-release/`、`node_modules/`、`test-results/`、`downloads/`、浏览器配置、`.publish-tools/`、`.env*` 等的排除。可以提交必要的脱敏元数据、截图和生成图标；不要提交论文全文、登录状态、个人浏览记录、令牌或个人浏览器配置。
 
 README 面向使用者，继续强调安装和使用；技术实现与维护问题放在本文及开发文档。本次 AMS 用户实网复验已完成；未来扩展到其他论文、原生查看器/另存为或商店发布时，分别记录明确结果和日期，不能提前标为完成。

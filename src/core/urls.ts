@@ -27,10 +27,16 @@ export function isAmsArticlePdf(pdf: string, page: string): boolean {
   } catch { return false; }
 }
 export function doiValue(value: string): string {
+  if (typeof value !== 'string') return '';
   let s = value.trim();
+  // Resolver query parameters are not bibliographic identifiers. Never forward
+  // access parameters or fragments to a separate metadata service.
+  if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(s)) {
+    try { s = new URL(s).pathname.slice(1); } catch { return ''; }
+  }
   try { s = decodeURIComponent(s); } catch { /* keep undecodable source */ }
   s = s.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
-  return /^10\.\d{4,9}\/\S+$/i.test(s) ? s.toLowerCase() : '';
+  return s.length <= 2048 && /^10\.\d{4,9}\/[^\s?#\x00-\x1f\x7f]+$/i.test(s) ? s.toLowerCase() : '';
 }
 export function doiFromUrl(value: string): string {
   try {

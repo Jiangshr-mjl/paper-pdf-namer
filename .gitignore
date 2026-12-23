@@ -2,6 +2,7 @@ node_modules/
 .npm-cache/
 dist/
 release/
+store-release/
 test-results/
 downloads/
 .browser-profile*/

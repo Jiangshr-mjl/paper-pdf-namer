@@ -13,6 +13,12 @@ export function readableTitle(raw: string, doc: Document): { text: string; unsaf
   const text = Array.from(el.content.childNodes).map(n => n.textContent || '').join('').replace(/\s+/g, ' ').trim();
   return { text, unsafe: unsafe || /\$[^$]+\$|\\\(|\\\[|\\(?:frac|mathrm|text|begin)\b/.test(text) };
 }
+function structuredDois(node: Record<string, any>): string[] {
+  const ids = [node.identifier, node.sameAs, node['@id']].flat();
+  return ids.flatMap(id => typeof id === 'string' ? [id] : [id?.value, id?.['@id']])
+    .filter((id): id is string => typeof id === 'string')
+    .map(id => doiFromUrl(id) || doiValue(id)).filter(Boolean);
+}
 function scholarlyNodes(doc: Document): Record<string, any>[] {
   const nodes: Record<string, any>[] = [];
   const walk = (x: any, depth = 0) => {
@@ -60,18 +66,22 @@ export function extract(doc: Document, pageUrl: string): Snapshot | undefined {
   const values = (...names: string[]) => metas.filter(n => names.includes((n.getAttribute('name') || n.getAttribute('property') || '').toLowerCase())).map(n => n.getAttribute('content')?.trim() || '').filter(Boolean);
   const get = (...names: string[]) => names.map(name => values(name)[0]).find(Boolean) || '';
   const json = scholarlyNodes(doc);
-  const node = json.length === 1 ? json[0] : undefined;
+  let node = json.length === 1 ? json[0] : undefined;
   if (json.length > 1) m.issues.push('页面包含多篇文献，需确认归属');
   m.journalFull = get('citation_journal_title', 'prism.publicationname');
   m.issn = values('citation_issn', 'prism.issn', 'prism.eissn');
   const dois = ['citation_doi', 'prism.doi', 'dc.identifier.doi', 'dc.identifier'].flatMap(name => values(name)).map(doiValue).filter(Boolean);
-  m.doi = dois[0] || '';
-  if (new Set(dois).size > 1) m.issues.push('页面包含多个不同的文献 DOI');
-  if (!m.doi && node) {
-    const id = node.identifier;
-    m.doi = doiValue(typeof id === 'string' ? id : id?.value || '') || doiFromUrl(node.sameAs || '');
+  if (new URL(pageUrl).origin === 'https://www.annualreviews.org') {
+    const pageDoi = doiFromUrl(pageUrl);
+    if (pageDoi) dois.push(pageDoi);
   }
-  if (!m.doi && new URL(pageUrl).origin === 'https://www.annualreviews.org') m.doi = doiFromUrl(pageUrl);
+  if (node) dois.push(...structuredDois(node));
+  if (new Set(dois).size > 1) {
+    m.issues.push('页面包含多个不同的文献 DOI');
+    node = undefined;
+  } else {
+    m.doi = dois[0] || '';
+  }
   m.volume = get('citation_volume', 'prism.volume');
   if (node?.isPartOf) {
     let part = node.isPartOf;
@@ -82,7 +92,7 @@ export function extract(doc: Document, pageUrl: string): Snapshot | undefined {
   }
   const rawTitle = get('citation_title', 'dc.title') || node?.headline || node?.name || '';
   // A generic PDF or blog title alone is insufficient evidence of a journal article.
-  if (!rawTitle || (!m.journalFull && !m.doi)) return;
+  if (!rawTitle || (!m.journalFull && !dois.length)) return;
   const title = readableTitle(String(rawTitle), doc);
   m.title = title.text;
   if (title.unsafe) m.issues.push('标题含无法可靠转换的公式或图片');

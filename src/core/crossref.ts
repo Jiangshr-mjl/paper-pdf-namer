@@ -1,5 +1,5 @@
 import type { Metadata } from '../types';
-import { abbreviation, journalKey } from './journals';
+import { abbreviation, journalKey, journalsConflict } from './journals';
 import { doiValue } from './urls';
 // No HTML parser exists in an MV3 worker. Crossref title markup is restricted to simple readable tags.
 function titleText(raw: string): string {
@@ -8,7 +8,7 @@ function titleText(raw: string): string {
     .replace(/\s+/g, ' ').trim();
 }
 const titleKey = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-export function mergeCrossref(source: Metadata, data: any, custom: Record<string, string>): Metadata {
+export function mergeCrossref(source: Metadata, data: any): Metadata {
   const m = structuredClone(source);
   const issue = (s: string) => { if (!m.issues.includes(s)) m.issues.push(s); };
   if (doiValue(data?.DOI || '') !== m.doi) { issue('Crossref DOI 与文章不一致'); return m; }
@@ -25,12 +25,11 @@ export function mergeCrossref(source: Metadata, data: any, custom: Record<string
   }
   const full = String(data['container-title']?.[0] || '');
   const ids: string[] = Array.isArray(data.ISSN) ? data.ISSN : [];
-  if (m.journalFull && full && journalKey(m.journalFull) !== journalKey(full) && !ids.some(id => m.issn.includes(id)) &&
-      !(abbreviation(full, ids) && abbreviation(full, ids) === abbreviation(m.journalFull, m.issn))) issue('出版方与 Crossref 期刊冲突');
+  if (journalsConflict(m.journalFull, m.issn, full, ids)) issue('出版方与 Crossref 期刊冲突');
   if (!m.journalFull) m.journalFull = full;
   m.issn = [...new Set([...m.issn, ...ids])];
   const supplied = String(data['short-container-title']?.[0] || '');
-  m.journal = abbreviation(m.journalFull, m.issn, custom, m.journal || supplied);
+  m.journal = abbreviation(m.journalFull, m.issn, {}, m.journal || supplied);
   if (m.journal && !m.sources.journal) m.sources.journal = 'Crossref 期刊缩写';
   const hasVolume = !!(m.volume || data.volume || data.issue);
   const dateYear = (key: string) => String(data[key]?.['date-parts']?.[0]?.[0] || '');

@@ -5,12 +5,18 @@ export interface Metadata {
   doi: string; volume: string; sources: Partial<Record<Field, string>>; issues: string[];
 }
 export interface PaperLink { url: string; kind: Kind; label: string }
+export interface CacheEntry { at: number; data: unknown }
 export interface Snapshot {
   pageUrl: string; canonicalUrl: string; metadata: Metadata; links: PaperLink[]; capturedAt: number;
   lookupNote?: string;
 }
 export interface DownloadLike { id: number; url: string; finalUrl: string; referrer: string; filename: string; mime: string }
+export type ReviewCause = 'ordinary' | 'unmatched' | 'permission' | 'conflict' | 'metadata' | 'type' | 'filename' | 'timeout';
 export interface RecordItem {
+  cause?: ReviewCause;
+  site?: string;
+  copiedName?: string;
+  resolution?: 'copied' | 'kept';
   id: number; createdAt: number; original: string; actual?: string; proposed?: string;
   state: 'progress' | 'complete' | 'interrupted'; reason: string;
   downloadError?: string; nameMismatch?: boolean;

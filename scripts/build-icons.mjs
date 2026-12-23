@@ -7,7 +7,9 @@ try {
   const page = await browser.newPage({deviceScaleFactor:1});
   for (const size of [16, 32, 48, 128]) {
     await page.setViewportSize({width:size,height:size});
-    await page.setContent(`<style>html,body{margin:0;background:transparent}svg{display:block;width:100vw;height:100vh}</style>${source}`);
+    // The Web Store 128 px square icon needs a 96 px mark and a transparent 16 px inset.
+    const width = size === 128 ? 102.4 : size;
+    await page.setContent(`<style>html,body{margin:0;background:transparent}body{height:100vh;display:grid;place-items:center}svg{display:block;width:${width}px;height:${width}px}</style>${source}`);
     await page.screenshot({path:`public/icons/icon-${size}.png`,omitBackground:true});
   }
   await mkdir('design-preview', {recursive:true});

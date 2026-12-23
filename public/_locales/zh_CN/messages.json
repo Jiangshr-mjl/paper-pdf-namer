@@ -1,0 +1,8 @@
+{
+  "extensionName": {
+    "message": "Name-paper-cloud"
+  },
+  "extensionDescription": {
+    "message": "下载论文 PDF 时，按期刊、年份、第一作者姓氏和标题自动命名。可自定义格式，信息不足时保留原名并提示核对。"
+  }
+}
